@@ -1,0 +1,8 @@
+fastapi>=0.110
+uvicorn>=0.29
+requests>=2.31
+openai>=1.30
+cryptography>=42
+pydantic>=2.6
+# The grounded verifier additionally needs the Helmric NLI engine on
+# HELMRIC_NLI_PATH (transformers + torch); see README "Known limits".

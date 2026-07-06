@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.db
+*.key
+.demo_logs/
+nli_model_cache/
