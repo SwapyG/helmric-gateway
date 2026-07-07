@@ -32,7 +32,10 @@ import time
 import uuid
 from typing import Any, Optional
 
-from fastapi import BackgroundTasks, FastAPI
+import hmac
+import secrets
+
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
@@ -51,6 +54,24 @@ DEFAULT_MODE = os.environ.get("HELMRIC_MODE", "live")          # live | shadow
 app = FastAPI(title="Helmric Gateway", version="0.1.0")
 
 _state: dict[str, Any] = {}
+
+# ── auth: secure by default. A stranger's box must never run open. If no token
+# is configured, one is GENERATED at startup and printed once — there is no
+# unauthenticated mode. /helmric/ping (liveness) and /helmric/pubkey (a public
+# key is public by nature) are the only open routes.
+API_TOKEN = os.environ.get("HELMRIC_API_TOKEN") or secrets.token_urlsafe(24)
+if not os.environ.get("HELMRIC_API_TOKEN"):
+    print(f"HELMRIC_API_TOKEN={API_TOKEN}   (generated — set it in the env to pin it)")
+
+
+def _require_token(request: Request) -> None:
+    """Bearer header for SDK clients; ?token= for the browser (a page's fetch
+    inherits the token from its own URL — same pattern as the review-queue SSE)."""
+    auth = request.headers.get("authorization", "")
+    supplied = auth[7:] if auth.lower().startswith("bearer ") else \
+        request.query_params.get("token", "")
+    if not hmac.compare_digest(supplied, API_TOKEN):
+        raise HTTPException(status_code=401, detail="missing or invalid token")
 
 
 @app.on_event("startup")
@@ -154,7 +175,11 @@ def _shadow_worker() -> None:
         evidence, verifier_name = "", ""
         try:
             wf = _state["workflows"].get(workflow)
-            if wf is not None and workflow != "reasoning":
+            if wf is None or workflow == "reasoning":
+                # honest row, not an empty one: this traffic class has no verifier,
+                # so no comparison is possible and no saving is ever claimed for it.
+                evidence = "not comparable (no verifier for this workflow)"
+            else:
                 gen = wf.engine_tiers[0].generate(system, prompt)
                 verdict = wf.verifier.check(gen.text, signal)
                 if verdict.checkable:
@@ -189,7 +214,7 @@ def _shadow_submit(workflow: str, system: str, prompt: str, signal,
                            None, f"not compared (backlog full at {SHADOW_QUEUE_MAX})", "")
 
 
-@app.post("/v1/chat/completions")
+@app.post("/v1/chat/completions", dependencies=[Depends(_require_token)])
 def chat_completions(req: ChatRequest, background: BackgroundTasks):
     if req.stream:
         return JSONResponse(status_code=400, content={"error": {
@@ -232,19 +257,19 @@ def chat_completions(req: ChatRequest, background: BackgroundTasks):
     })
 
 
-@app.get("/v1/models")
+@app.get("/v1/models", dependencies=[Depends(_require_token)])
 def models():
     data = [{"id": m, "object": "model", "owned_by": "helmric-gateway"}
             for m in {LOCAL_MODEL, FRONTIER_MODEL} if m]
     return {"object": "list", "data": data}
 
 
-@app.get("/helmric/report")
+@app.get("/helmric/report", dependencies=[Depends(_require_token)])
 def report_json(days: float = 30.0):
     return ledger.rollup(since_ts=time.time() - days * 86400)
 
 
-@app.get("/helmric/report.md")
+@app.get("/helmric/report.md", dependencies=[Depends(_require_token)])
 def report_md(days: float = 30.0):
     roll = ledger.rollup(since_ts=time.time() - days * 86400)
     return PlainTextResponse(report.render_markdown(roll, days=days))
@@ -255,7 +280,7 @@ def pubkey():
     return {"algorithm": "Ed25519", "public_key": signing.public_key_hex()}
 
 
-@app.get("/helmric/dashboard")
+@app.get("/helmric/dashboard", dependencies=[Depends(_require_token)])
 def dashboard():
     """The report as a page — self-contained, served from this box, no CDNs.
     Works on an air-gapped customer machine; reads /helmric/report on same host."""
@@ -265,7 +290,12 @@ def dashboard():
         return HTMLResponse(f.read())
 
 
-@app.get("/helmric/health")
+@app.get("/helmric/ping")
+def ping():
+    return {"ok": True}
+
+
+@app.get("/helmric/health", dependencies=[Depends(_require_token)])
 def health():
     return {"ok": True, "mode": DEFAULT_MODE, "local": LOCAL_MODEL,
             "frontier": FRONTIER_MODEL, "workflows": KNOWN,

@@ -25,6 +25,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
+TOKEN = __import__("os").environ.get("HELMRIC_API_TOKEN", "")
+HDRS = {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
+
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8201"
 
 SRC = [{"id": "policy", "text": "The Helio Savings account pays 3.00% APY. "
@@ -74,7 +77,7 @@ def _body(kind: str, i: int, mode: str | None = None) -> dict:
 def _fire(kind: str, i: int, mode: str | None = None) -> dict:
     t0 = time.time()
     try:
-        r = requests.post(f"{BASE}/v1/chat/completions", json=_body(kind, i, mode), timeout=600)
+        r = requests.post(f"{BASE}/v1/chat/completions", json=_body(kind, i, mode), headers=HDRS, timeout=600)
         ok = r.status_code == 200
         h = r.json().get("helmric", {}) if ok else {}
         return {"ok": ok, "status": r.status_code, "latency": time.time() - t0,
@@ -137,7 +140,7 @@ def _probes() -> None:
     while not _probe_stop.is_set():
         t0 = time.time()
         try:
-            requests.get(f"{BASE}/helmric/health", timeout=30)
+            requests.get(f"{BASE}/helmric/ping", timeout=30)
             _health_samples.append(time.time() - t0)
         except Exception:  # noqa: BLE001
             _health_samples.append(30.0)   # a timed-out probe counts as 30s, honestly
@@ -153,14 +156,14 @@ def _probes() -> None:
 
 
 def _shadow_rows() -> tuple[int, int]:
-    roll = requests.get(f"{BASE}/helmric/report", timeout=30).json()
+    roll = requests.get(f"{BASE}/helmric/report", headers=HDRS, timeout=30).json()
     sh = roll.get("shadow") or {}
     return int(sh.get("n") or 0), int(sh.get("compared_n") or 0)
 
 
 def main() -> int:
     print(f"target: {BASE}")
-    requests.get(f"{BASE}/helmric/health", timeout=10).raise_for_status()
+    requests.get(f"{BASE}/helmric/ping", timeout=10).raise_for_status()
     probe_thread = threading.Thread(target=_probes, daemon=True)
     probe_thread.start()
     report: dict = {}
@@ -311,7 +314,7 @@ def main() -> int:
                 {"role": "user", "content": heavy_qs[i % len(heavy_qs)]}],
                 "helmric": {"workflow": "grounded", "sources": heavy_src}}
             try:
-                r = requests.post(f"{BASE}/v1/chat/completions", json=body, timeout=600)
+                r = requests.post(f"{BASE}/v1/chat/completions", json=body, headers=HDRS, timeout=600)
                 h = r.json().get("helmric", {}) if r.status_code == 200 else {}
                 return {"ok": r.status_code == 200, "status": r.status_code,
                         "latency": time.time() - t0, "kind": "heavy",

@@ -124,8 +124,19 @@
            `<div class="d">${d || ''}</div></div>`;
   }
 
+  // the page inherits its token from its own URL and passes it to the report API
+  const TOKEN = new URLSearchParams(location.search).get('token') || '';
+
   async function render(days) {
-    const roll = await (await fetch(`/helmric/report?days=${days}`)).json();
+    const r = await fetch(`/helmric/report?days=${days}&token=${encodeURIComponent(TOKEN)}`);
+    if (r.status === 401) {
+      document.getElementById('tiles').innerHTML =
+        '<div class="tile"><div class="k">Unauthorized</div>' +
+        '<div class="v empty">token required</div>' +
+        '<div class="d">open this page as /helmric/dashboard?token=YOUR_TOKEN</div></div>';
+      return;
+    }
+    const roll = await r.json();
     const L = roll.live || {}, S = roll.shadow || {};
     const n = L.n || 0, cost = L.cost || 0, base = L.baseline || 0;
     const saved = Math.max(base - cost, 0);
