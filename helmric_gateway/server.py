@@ -255,6 +255,16 @@ def pubkey():
     return {"algorithm": "Ed25519", "public_key": signing.public_key_hex()}
 
 
+@app.get("/helmric/dashboard")
+def dashboard():
+    """The report as a page — self-contained, served from this box, no CDNs.
+    Works on an air-gapped customer machine; reads /helmric/report on same host."""
+    from fastapi.responses import HTMLResponse
+    path = os.path.join(os.path.dirname(__file__), "dashboard.html")
+    with open(path, encoding="utf-8") as f:
+        return HTMLResponse(f.read())
+
+
 @app.get("/helmric/health")
 def health():
     return {"ok": True, "mode": DEFAULT_MODE, "local": LOCAL_MODEL,

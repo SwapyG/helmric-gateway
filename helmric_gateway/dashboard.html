@@ -1,0 +1,187 @@
+<!-- Helmric Gateway dashboard — self-contained, served by the gateway itself.
+     No CDNs, no external fonts, no network beyond /helmric/report on the same
+     host: this page must work on an air-gapped customer box. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Helmric Gateway — savings &amp; trust</title>
+<style>
+  .hg-root {
+    --surface-1: #fcfcfb; --surface-2: #f4f4f2; --border: #e4e3df;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #8a8983;
+    --series-1: #2a78d6;    /* local  (categorical slot 1) */
+    --series-2: #1baf7a;    /* escalated / frontier (slot 2) */
+    color: var(--text-primary); background: var(--surface-1);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    max-width: 980px; margin: 0 auto; padding: 28px 20px 60px;
+  }
+  @media (prefers-color-scheme: dark) {
+    .hg-root {
+      --surface-1: #1a1a19; --surface-2: #232322; --border: #3a3936;
+      --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #8a8983;
+      --series-1: #3987e5; --series-2: #199e70;
+    }
+  }
+  .hg-root h1 { font-size: 20px; margin: 0 0 2px; }
+  .hg-root .sub { color: var(--text-secondary); font-size: 13px; margin-bottom: 20px; }
+  .hg-root .filters { display: flex; gap: 8px; margin-bottom: 20px; }
+  .hg-root .filters button {
+    border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--text-secondary); border-radius: 6px; padding: 4px 12px;
+    font-size: 13px; cursor: pointer;
+  }
+  .hg-root .filters button[aria-pressed="true"] {
+    background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary);
+  }
+  .hg-root .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px; margin-bottom: 24px; }
+  .hg-root .tile { background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 16px; }
+  .hg-root .tile .k { font-size: 12px; color: var(--text-secondary);
+    text-transform: uppercase; letter-spacing: .04em; }
+  .hg-root .tile .v { font-size: 26px; font-weight: 650; margin-top: 2px;
+    font-variant-numeric: tabular-nums; }
+  .hg-root .tile .d { font-size: 12.5px; color: var(--text-muted); margin-top: 2px; }
+  .hg-root h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--text-secondary); margin: 28px 0 10px; }
+  /* the one chart: a two-segment proportion bar, 2px surface gap, direct labels */
+  .hg-root .prop { display: flex; height: 26px; border-radius: 6px; overflow: hidden;
+    gap: 2px; background: var(--surface-1); }
+  .hg-root .prop > div { display: flex; align-items: center; padding: 0 10px;
+    font-size: 12.5px; color: #fff; white-space: nowrap; min-width: 2px; }
+  .hg-root .prop .seg-local { background: var(--series-1); border-radius: 6px 0 0 6px; }
+  .hg-root .prop .seg-esc { background: var(--series-2); border-radius: 0 6px 6px 0; }
+  .hg-root .legend { display: flex; gap: 18px; font-size: 12.5px;
+    color: var(--text-secondary); margin-top: 6px; }
+  .hg-root .legend i { display: inline-block; width: 10px; height: 10px;
+    border-radius: 2px; margin-right: 6px; }
+  .hg-root table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .hg-root th { text-align: left; color: var(--text-secondary); font-weight: 500;
+    font-size: 12.5px; border-bottom: 1px solid var(--border); padding: 6px 8px; }
+  .hg-root td { padding: 7px 8px; border-bottom: 1px solid var(--border);
+    font-variant-numeric: tabular-nums; }
+  .hg-root .catches li { margin-bottom: 6px; color: var(--text-secondary); font-size: 14px; }
+  .hg-root .catches b { color: var(--text-primary); font-weight: 600; }
+  .hg-root .honest { background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 18px; font-size: 13.5px;
+    color: var(--text-secondary); }
+  .hg-root .honest li { margin-bottom: 6px; }
+  .hg-root .foot { color: var(--text-muted); font-size: 12px; margin-top: 18px;
+    word-break: break-all; }
+  .hg-root .empty { color: var(--text-muted); font-style: italic; }
+</style>
+<div class="hg-root">
+  <h1>Helmric Gateway</h1>
+  <div class="sub">Savings and trust report · every request verified or honestly
+    marked unverifiable · signed Ed25519</div>
+
+  <div class="filters" role="group" aria-label="report window">
+    <button data-days="7">7 days</button>
+    <button data-days="30" aria-pressed="true">30 days</button>
+    <button data-days="90">90 days</button>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Served locally vs escalated (live traffic)</h2>
+  <div class="prop" id="prop" aria-label="proportion of requests served locally versus escalated"></div>
+  <div class="legend">
+    <span><i style="background:var(--series-1)"></i>served by local model (verified)</span>
+    <span><i style="background:var(--series-2)"></i>escalated to frontier</span>
+  </div>
+
+  <h2>By workflow</h2>
+  <table id="wf" aria-label="per-workflow spend and baseline"></table>
+
+  <h2>Shadow audit (your frontier served; we measured the alternative)</h2>
+  <div class="tiles" id="shadow"></div>
+
+  <h2>What the verifier caught</h2>
+  <ul class="catches" id="catches"></ul>
+
+  <h2>Honest notes — read these</h2>
+  <div class="honest"><ul>
+    <li>The all-frontier baseline is an <b>estimate</b>: your frontier model priced
+      on the same workload. It may have produced a longer or shorter answer.</li>
+    <li>"Verified" means the answer passed this workflow's specific check
+      (grounded = supported by <i>your</i> declared sources; coding = <i>your</i>
+      tests passed). It never means "correct in general", and the correctness of
+      the sources themselves is not checked.</li>
+    <li>Requests with no declared workflow go to the frontier at full price. The
+      gateway never routes to a cheap model unless a verifier stands behind the switch.</li>
+    <li>A silent request means nothing moved within what the verifier watches.
+      It is not evidence that nothing moved.</li>
+  </ul></div>
+
+  <div class="foot" id="foot"></div>
+</div>
+<script>
+  const usd = x => x >= 100 ? '$' + x.toLocaleString(undefined, {maximumFractionDigits: 2})
+                            : '$' + (x || 0).toFixed(4);
+  const pct = (n, d) => d ? Math.round(n / d * 100) + '%' : 'n/a';
+
+  function tile(k, v, d) {
+    return `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>` +
+           `<div class="d">${d || ''}</div></div>`;
+  }
+
+  async function render(days) {
+    const roll = await (await fetch(`/helmric/report?days=${days}`)).json();
+    const L = roll.live || {}, S = roll.shadow || {};
+    const n = L.n || 0, cost = L.cost || 0, base = L.baseline || 0;
+    const saved = Math.max(base - cost, 0);
+    const local = L.served_local || 0, esc = L.escalations || 0;
+
+    document.getElementById('tiles').innerHTML = n === 0
+      ? '<div class="tile"><div class="k">Live traffic</div>' +
+        '<div class="v empty">none yet</div><div class="d">point your OpenAI ' +
+        'base_url at this gateway to begin</div></div>'
+      : tile('Saved', `${usd(saved)}`, `${pct(saved, base)} vs the estimated all-frontier baseline`)
+      + tile('Actual spend', usd(cost), `baseline ${usd(base)} (estimate)`)
+      + tile('Requests', n, `${local} served locally · ${esc} escalated`)
+      + tile('Verification', `${L.verified_n || 0} / ${L.checkable_n || 0}`,
+             'verified of checkable · the rest escalated');
+
+    const prop = document.getElementById('prop');
+    if (local + esc > 0) {
+      const lp = Math.round(local / (local + esc) * 100);
+      prop.innerHTML =
+        `<div class="seg-local" style="flex:${local}" title="served locally: ${local}">` +
+        (lp >= 12 ? `${local} local (${lp}%)` : '') + `</div>` +
+        `<div class="seg-esc" style="flex:${Math.max(esc, 0.001)}" title="escalated: ${esc}">` +
+        (100 - lp >= 12 ? `${esc} escalated` : '') + `</div>`;
+    } else { prop.innerHTML = '<div class="empty" style="padding:2px 8px">no live traffic in this window</div>'; }
+
+    const wf = roll.by_workflow || [];
+    document.getElementById('wf').innerHTML =
+      '<tr><th>workflow</th><th>requests</th><th>spend</th><th>baseline (est.)</th><th>escalations</th></tr>' +
+      (wf.length ? wf.map(w => `<tr><td>${w.workflow}</td><td>${w.n}</td>` +
+        `<td>${usd(w.cost)}</td><td>${usd(w.baseline)}</td><td>${w.esc || 0}</td></tr>`).join('')
+       : '<tr><td colspan="5" class="empty">no live traffic in this window</td></tr>');
+
+    document.getElementById('shadow').innerHTML = (S.n || 0) === 0
+      ? '<div class="tile"><div class="k">Shadow traffic</div>' +
+        '<div class="v empty">none yet</div><div class="d">run mode=shadow to measure ' +
+        'savings on real traffic with zero risk</div></div>'
+      : tile('Observed requests', S.n, `frontier spend ${usd(S.spend || 0)}`)
+      + tile('Local pass rate', pct(S.local_pass_n || 0, S.compared_n || 0),
+             `${S.local_pass_n || 0} of ${S.compared_n || 0} compared (sampled)`)
+      + tile('Avoidable spend', usd(S.avoidable || 0),
+             'what verified local routing would not have sent to the frontier');
+
+    const esc_list = roll.top_escalations || [];
+    document.getElementById('catches').innerHTML = esc_list.length
+      ? esc_list.map(e => `<li><b>${e.n}×</b> ${(e.evidence || 'unverified output')
+          .replace(/</g, '&lt;')}</li>`).join('')
+      : '<li class="empty">no escalations in this window</li>';
+
+    document.getElementById('foot').textContent =
+      `ledger: ${roll.db_path || ''} · verify any record offline against the gateway public key (/helmric/pubkey)`;
+  }
+
+  document.querySelectorAll('.filters button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.filters button').forEach(x => x.setAttribute('aria-pressed', 'false'));
+    b.setAttribute('aria-pressed', 'true');
+    render(b.dataset.days);
+  });
+  render(30);
+</script>
