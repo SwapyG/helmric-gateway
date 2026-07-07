@@ -34,6 +34,13 @@ def _load_pricing_overrides() -> None:
 _load_pricing_overrides()
 
 
+# One gate for ALL local generation (live + shadow): the box degrades badly when
+# more requests hit the local model than it can hold KV caches for. Requests queue
+# here, visibly, instead of melting Ollama. Size it to OLLAMA_NUM_PARALLEL.
+_LOCAL_GATE = __import__("threading").BoundedSemaphore(
+    int(os.environ.get("HELMRIC_LOCAL_CONCURRENCY", "2")))
+
+
 class LocalEngine:
     """A model served locally by Ollama. Cost is $0 (your hardware)."""
     tier = "local"
@@ -44,6 +51,10 @@ class LocalEngine:
         self._url = (ollama_url or os.environ.get("OLLAMA_URL", "http://localhost:11434")).rstrip("/")
 
     def generate(self, system: str, prompt: str) -> Generation:
+        with _LOCAL_GATE:
+            return self._generate(system, prompt)
+
+    def _generate(self, system: str, prompt: str) -> Generation:
         r = requests.post(f"{self._url}/api/chat", timeout=180, json={
             "model": self.model, "stream": False,
             "messages": [{"role": "system", "content": system},

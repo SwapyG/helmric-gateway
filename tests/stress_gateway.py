@@ -92,7 +92,13 @@ def _mix(n: int) -> list[str]:
 
 
 def _pctl(xs, p):
-    return statistics.quantiles(xs, n=100)[p - 1] if len(xs) >= 2 else (xs[0] if xs else 0)
+    # method="inclusive" stays bounded by the observed data — the default exclusive
+    # method EXTRAPOLATES beyond max on small samples (round-2 printed p95 > max).
+    if not xs:
+        return 0
+    if len(xs) < 2:
+        return xs[0]
+    return statistics.quantiles(xs, n=100, method="inclusive")[p - 1]
 
 
 def _summ(results: list[dict], label: str) -> dict:

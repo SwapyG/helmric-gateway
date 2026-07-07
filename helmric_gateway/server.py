@@ -117,22 +117,23 @@ def _openai_response(content: str, model: str, tokens_in: int, tokens_out: int,
     }
 
 
-def _shadow_compare(workflow: str, system: str, prompt: str, signal,
-                    model_requested: str, frontier_cost: float,
-                    tokens_in: int, tokens_out: int, frontier_output: str) -> None:
-    """Background: what WOULD the local+verify path have done? Ledgered, never served."""
-    local_pass: Optional[bool] = None
-    evidence, verifier_name = "", ""
-    try:
-        wf = _state["workflows"].get(workflow)
-        if wf is not None and workflow != "reasoning":
-            gen = wf.engine_tiers[0].generate(system, prompt)
-            verdict = wf.verifier.check(gen.text, signal)
-            if verdict.checkable:
-                local_pass = bool(verdict.verified)
-                evidence, verifier_name = verdict.evidence, verdict.verifier_name
-    except Exception as exc:  # noqa: BLE001 — a failed compare is data, not an outage
-        evidence = f"shadow compare failed: {exc}"[:200]
+# ── shadow workers: SAMPLED, BOUNDED — an audit needs a fair sample, not 100%
+# coverage, and the compare backlog must never grow without limit. Every shadow
+# request is still ledgered (spend totals stay true); only the sampled fraction
+# gets the local+verify comparison. Skips are recorded as skips, never hidden.
+SHADOW_SAMPLE = max(0.0, min(1.0, float(os.environ.get("HELMRIC_SHADOW_SAMPLE", "1.0"))))
+SHADOW_QUEUE_MAX = int(os.environ.get("HELMRIC_SHADOW_QUEUE", "50"))
+
+import queue as _queue
+import random as _random
+import threading as _threading
+
+_shadow_q: "_queue.Queue[tuple]" = _queue.Queue(maxsize=SHADOW_QUEUE_MAX)
+
+
+def _record_shadow_row(workflow, model_requested, prompt, frontier_cost,
+                       tokens_in, tokens_out, frontier_output,
+                       local_pass, evidence, verifier_name) -> None:
     sig = signing.sign_record({
         "ts": round(time.time(), 3), "mode": "shadow", "workflow": workflow,
         "local_pass": local_pass, "frontier_cost": round(frontier_cost, 6),
@@ -143,6 +144,49 @@ def _shadow_compare(workflow: str, system: str, prompt: str, signal,
         frontier_output=frontier_output, local_pass=local_pass,
         evidence=evidence, verifier=verifier_name, signature=sig,
     )
+
+
+def _shadow_worker() -> None:
+    while True:
+        job = _shadow_q.get()
+        workflow, system, prompt, signal, model_requested, cost, tin, tout, out = job
+        local_pass: Optional[bool] = None
+        evidence, verifier_name = "", ""
+        try:
+            wf = _state["workflows"].get(workflow)
+            if wf is not None and workflow != "reasoning":
+                gen = wf.engine_tiers[0].generate(system, prompt)
+                verdict = wf.verifier.check(gen.text, signal)
+                if verdict.checkable:
+                    local_pass = bool(verdict.verified)
+                    evidence, verifier_name = verdict.evidence, verdict.verifier_name
+        except Exception as exc:  # noqa: BLE001 — a failed compare is data, not an outage
+            evidence = f"shadow compare failed: {exc}"[:200]
+        _record_shadow_row(workflow, model_requested, prompt, cost, tin, tout, out,
+                           local_pass, evidence, verifier_name)
+        _shadow_q.task_done()
+
+
+_threading.Thread(target=_shadow_worker, daemon=True, name="helmric-shadow").start()
+
+
+def _shadow_submit(workflow: str, system: str, prompt: str, signal,
+                   model_requested: str, frontier_cost: float,
+                   tokens_in: int, tokens_out: int, frontier_output: str) -> None:
+    """Ledger every shadow request; enqueue the compare only for the sampled
+    fraction, and only while the queue has room. Skips are honest rows."""
+    if _random.random() >= SHADOW_SAMPLE:
+        _record_shadow_row(workflow, model_requested, prompt, frontier_cost,
+                           tokens_in, tokens_out, frontier_output,
+                           None, f"not compared (sampled out, rate={SHADOW_SAMPLE})", "")
+        return
+    try:
+        _shadow_q.put_nowait((workflow, system, prompt, signal, model_requested,
+                              frontier_cost, tokens_in, tokens_out, frontier_output))
+    except _queue.Full:
+        _record_shadow_row(workflow, model_requested, prompt, frontier_cost,
+                           tokens_in, tokens_out, frontier_output,
+                           None, f"not compared (backlog full at {SHADOW_QUEUE_MAX})", "")
 
 
 @app.post("/v1/chat/completions")
@@ -160,9 +204,9 @@ def chat_completions(req: ChatRequest, background: BackgroundTasks):
     system, prompt = _split_messages(req.messages)
 
     if mode == "shadow":
-        # serve from THEIR frontier untouched; compare in the background
+        # serve from THEIR frontier untouched; compare (sampled, bounded) off-path
         gen = _state["frontier"].generate(system, prompt)
-        background.add_task(_shadow_compare, workflow, system, prompt, signal,
+        background.add_task(_shadow_submit, workflow, system, prompt, signal,
                             req.model, gen.cost_usd, gen.tokens_in, gen.tokens_out, gen.text)
         return _openai_response(gen.text, gen.engine_name, gen.tokens_in, gen.tokens_out, {
             "mode": "shadow", "workflow": workflow,
@@ -214,4 +258,6 @@ def pubkey():
 @app.get("/helmric/health")
 def health():
     return {"ok": True, "mode": DEFAULT_MODE, "local": LOCAL_MODEL,
-            "frontier": FRONTIER_MODEL, "workflows": KNOWN}
+            "frontier": FRONTIER_MODEL, "workflows": KNOWN,
+            "shadow_sample": SHADOW_SAMPLE, "shadow_queue_depth": _shadow_q.qsize(),
+            "local_concurrency": os.environ.get("HELMRIC_LOCAL_CONCURRENCY", "2")}
