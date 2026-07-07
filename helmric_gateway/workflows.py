@@ -28,8 +28,20 @@ GROUNDED_DISCIPLINE = (
 
 
 def build_workflows(local_engine, frontier_engine, code_local_engine=None) -> dict:
-    """Wire the policies with concrete engines + verifiers. Called once at startup."""
-    nli = NliVerifier()
+    """Wire the policies with concrete engines + verifiers. Called once at startup.
+
+    HELMRIC_VERIFIER selects the grounded verifier:
+      cloud — the product path (locked architecture): verification by the Helmric
+              platform's /verify, verdict accepted only with a valid signature.
+      local — DEV RIG ONLY: in-process NLI. Never ships in the desktop build;
+              a locally produced verdict is not Helmric-attested.
+    """
+    mode = os.environ.get("HELMRIC_VERIFIER", "local").lower()
+    if mode == "cloud":
+        from .http_verifier import HttpNliVerifier
+        nli = HttpNliVerifier()
+    else:
+        nli = NliVerifier()
     none = NoneVerifier()
     discipline = GROUNDED_DISCIPLINE if os.environ.get(
         "HELMRIC_LOCAL_DISCIPLINE", "1") != "0" else ""

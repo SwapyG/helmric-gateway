@@ -28,7 +28,15 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from helmric_gateway.verifiers import NliVerifier  # noqa: E402
+import os as _os  # noqa: E402
+
+# HELMRIC_VERIFIER=cloud runs the SAME 13 rows through the HTTP verifier against
+# a live platform (HELMRIC_VERIFY_URL + HELMRIC_PLATFORM_KEY) — the parity proof
+# for the desktop architecture. Default stays the in-process dev rig.
+if _os.environ.get("HELMRIC_VERIFIER", "local").lower() == "cloud":
+    from helmric_gateway.http_verifier import HttpNliVerifier as NliVerifier  # noqa: E402
+else:
+    from helmric_gateway.verifiers import NliVerifier  # noqa: E402
 
 SOURCE = (
     "Helio Bank published policy. The Helio Savings account pays 3.00% APY, "
