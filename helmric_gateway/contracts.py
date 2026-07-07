@@ -57,6 +57,11 @@ class WorkflowPolicy:
     verifier: object                # a Verifier
     escalate_on_unverified: bool = True
     sign: bool = True
+    # Appended to the system prompt for LOCAL tiers only. The customer's question is
+    # never changed and the frontier sees the original prompt untouched; this only
+    # disciplines the cheap attempt (small models embellish when asked to be thorough,
+    # and embellishment fails verification — costing the escalation it caused).
+    local_system_suffix: str = ""
 
 
 # --- the full result the chassis returns --------------------------------------------

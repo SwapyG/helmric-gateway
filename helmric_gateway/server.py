@@ -180,7 +180,10 @@ def _shadow_worker() -> None:
                 # so no comparison is possible and no saving is ever claimed for it.
                 evidence = "not comparable (no verifier for this workflow)"
             else:
-                gen = wf.engine_tiers[0].generate(system, prompt)
+                # the comparison must measure the path that would actually run,
+                # so the local-tier discipline applies here too
+                suffix = getattr(wf, "local_system_suffix", "") or ""
+                gen = wf.engine_tiers[0].generate(system + suffix, prompt)
                 verdict = wf.verifier.check(gen.text, signal)
                 if verdict.checkable:
                     local_pass = bool(verdict.verified)

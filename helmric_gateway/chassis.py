@@ -39,8 +39,12 @@ class Helmric:
         cost = 0.0
         first_tokens = (0, 0)
 
+        suffix = getattr(policy, "local_system_suffix", "") or ""
         for i, engine in enumerate(policy.engine_tiers):
-            gen = engine.generate(system, prompt)
+            # discipline applies to LOCAL tiers only; the frontier gets the
+            # customer's system prompt exactly as written.
+            eng_system = system + suffix if engine.tier == "local" else system
+            gen = engine.generate(eng_system, prompt)
             cost += gen.cost_usd
             if i == 0:
                 first_tokens = (gen.tokens_in, gen.tokens_out)

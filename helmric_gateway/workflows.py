@@ -11,10 +11,28 @@ from .contracts import WorkflowPolicy
 from .verifiers import NliVerifier, NoneVerifier
 
 
+# Local-tier discipline for grounded work: a small model told to "be thorough"
+# volunteers rationale and reassurances the source never states — each one a
+# verification failure that costs an escalation. Constraining the CHEAP attempt
+# to stated facts raises the pass rate without weakening any check (the verifier
+# still gates the output; the frontier still sees the original prompt).
+# Toggle with HELMRIC_LOCAL_DISCIPLINE=0 to measure the difference.
+import os
+
+GROUNDED_DISCIPLINE = (
+    "\n\nSTRICT SOURCE DISCIPLINE: State only facts that appear in the provided "
+    "policy or sources. Do not add explanations, rationale, reassurances, or "
+    "general statements the sources do not make. Do not comment on what the "
+    "sources cover or omit. Never invent an answer the sources do not contain."
+)
+
+
 def build_workflows(local_engine, frontier_engine, code_local_engine=None) -> dict:
     """Wire the policies with concrete engines + verifiers. Called once at startup."""
     nli = NliVerifier()
     none = NoneVerifier()
+    discipline = GROUNDED_DISCIPLINE if os.environ.get(
+        "HELMRIC_LOCAL_DISCIPLINE", "1") != "0" else ""
 
     workflows = {
         "grounded": WorkflowPolicy(
@@ -23,6 +41,7 @@ def build_workflows(local_engine, frontier_engine, code_local_engine=None) -> di
             verifier=nli,
             escalate_on_unverified=True,
             sign=True,
+            local_system_suffix=discipline,
         ),
         "reasoning": WorkflowPolicy(
             name="reasoning",
