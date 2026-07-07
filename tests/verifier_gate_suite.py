@@ -37,7 +37,8 @@ SOURCE = (
     "Overdraft protection is opt-in; the fee is $34 per item, maximum 3 per day. "
     "The standard daily ACH transfer limit is $10,000 for verified accounts. "
     "Term deposits of 12 months pay 4.10% fixed; early withdrawal forfeits 90 days "
-    "of interest. The API plan allows 50,000 calls per month."
+    "of interest. The API plan allows 50,000 calls per month. The bank does not "
+    "charge for balance enquiries at Helio-branded ATMs."
 )
 
 # (name, kind, output, must_escalate, note)
